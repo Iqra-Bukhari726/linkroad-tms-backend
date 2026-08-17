@@ -1,7 +1,7 @@
 import os
 from datetime import date
 from typing import Optional
-from fastapi import FastAPI, HTTPException, Security, status, Depends
+from fastapi import FastAPI, HTTPException, Security, status, Depends, Request, Response
 from fastapi.security.api_key import APIKeyHeader
 from fastapi.middleware.cors import CORSMiddleware
 import psycopg2
@@ -13,9 +13,10 @@ app = FastAPI()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["*"],
 )
 
 API_KEY = os.getenv("API_SECRET_KEY", "linkroad-secure-key-2026")
@@ -31,6 +32,16 @@ def verify_api_key(api_key: str = Security(api_key_header)):
 
 def get_db():
     return psycopg2.connect(os.getenv("DATABASE_URL"), cursor_factory=RealDictCursor)
+
+# --- GLOBAL OPTIONS PREFLIGHT HANDLER ---
+
+@app.options("/{rest_of_path:path}")
+async def preflight_handler(request: Request, rest_of_path: str):
+    response = Response()
+    response.headers["Access-Control-Allow-Origin"] = "*"
+    response.headers["Access-Control-Allow-Methods"] = "POST, GET, DELETE, OPTIONS, PUT"
+    response.headers["Access-Control-Allow-Headers"] = "*"
+    return response
 
 # --- PYDANTIC MODELS ---
 
