@@ -40,6 +40,10 @@ class LoadCreate(BaseModel):
     comments: Optional[str] = ""
     total_rate: float
 
+@app.get("/")
+def read_root():
+    return {"status": "Linkroad TMS Backend is running successfully!"}
+
 @app.get("/api/loads")
 def get_loads():
     conn = get_db()
