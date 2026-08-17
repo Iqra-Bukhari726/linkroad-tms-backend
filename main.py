@@ -33,6 +33,66 @@ def verify_api_key(api_key: str = Security(api_key_header)):
 def get_db():
     return psycopg2.connect(os.getenv("DATABASE_URL"), cursor_factory=RealDictCursor)
 
+# --- DATABASE MIGRATION ON STARTUP ---
+
+@app.on_event("startup")
+def migrate_db():
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS loads (
+            id SERIAL PRIMARY KEY,
+            do_number VARCHAR(100) NOT NULL,
+            customer_name VARCHAR(255) NOT NULL,
+            container_number VARCHAR(100),
+            container_size VARCHAR(50) DEFAULT '40HC',
+            assigned_to VARCHAR(100) DEFAULT 'Aleem',
+            cargo_type VARCHAR(50) DEFAULT 'IMPORT',
+            pickup_terminal VARCHAR(255),
+            delivery_consignee VARCHAR(255),
+            status VARCHAR(100) DEFAULT 'Find Carrier',
+            total_rate NUMERIC DEFAULT 0.0
+        );
+
+        CREATE TABLE IF NOT EXISTS customers (
+            id SERIAL PRIMARY KEY,
+            name VARCHAR(255) NOT NULL,
+            contact_name VARCHAR(255),
+            phone VARCHAR(50),
+            email VARCHAR(100),
+            credit_limit NUMERIC DEFAULT 0.0,
+            payment_terms VARCHAR(50) DEFAULT 'Net 30',
+            address TEXT
+        );
+        ALTER TABLE customers ADD COLUMN IF NOT EXISTS contact_name VARCHAR(255);
+        ALTER TABLE customers ADD COLUMN IF NOT EXISTS phone VARCHAR(50);
+        ALTER TABLE customers ADD COLUMN IF NOT EXISTS email VARCHAR(100);
+        ALTER TABLE customers ADD COLUMN IF NOT EXISTS credit_limit NUMERIC DEFAULT 0.0;
+        ALTER TABLE customers ADD COLUMN IF NOT EXISTS payment_terms VARCHAR(50) DEFAULT 'Net 30';
+        ALTER TABLE customers ADD COLUMN IF NOT EXISTS address TEXT;
+
+        CREATE TABLE IF NOT EXISTS carriers (
+            id SERIAL PRIMARY KEY,
+            name VARCHAR(255) NOT NULL,
+            mc_number VARCHAR(50) NOT NULL,
+            dot_number VARCHAR(50),
+            contact_name VARCHAR(255),
+            phone VARCHAR(50),
+            email VARCHAR(100),
+            insurance_expiry DATE,
+            status VARCHAR(50) DEFAULT 'Active'
+        );
+        ALTER TABLE carriers ADD COLUMN IF NOT EXISTS dot_number VARCHAR(50);
+        ALTER TABLE carriers ADD COLUMN IF NOT EXISTS contact_name VARCHAR(255);
+        ALTER TABLE carriers ADD COLUMN IF NOT EXISTS phone VARCHAR(50);
+        ALTER TABLE carriers ADD COLUMN IF NOT EXISTS email VARCHAR(100);
+        ALTER TABLE carriers ADD COLUMN IF NOT EXISTS insurance_expiry DATE;
+        ALTER TABLE carriers ADD COLUMN IF NOT EXISTS status VARCHAR(50) DEFAULT 'Active';
+    """)
+    conn.commit()
+    cursor.close()
+    conn.close()
+
 # --- GLOBAL OPTIONS PREFLIGHT HANDLER ---
 
 @app.options("/{rest_of_path:path}")
