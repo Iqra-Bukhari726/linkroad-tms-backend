@@ -49,11 +49,9 @@ def get_current_user(
     token: Optional[str] = Depends(oauth2_scheme),
     api_key: Optional[str] = Security(api_key_header)
 ):
-    # Allow authentication via API Key header
     if api_key and api_key == API_KEY:
         return "api_user"
 
-    # Allow authentication via JWT Bearer token
     if token:
         try:
             payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
@@ -83,6 +81,7 @@ def migrate_db():
             id SERIAL PRIMARY KEY,
             do_number VARCHAR(100) NOT NULL,
             customer_name VARCHAR(255) NOT NULL,
+            customer_via VARCHAR(255) DEFAULT '',
             container_number VARCHAR(100),
             container_size VARCHAR(50) DEFAULT '40HC',
             assigned_to VARCHAR(100) DEFAULT 'Aleem',
@@ -92,6 +91,8 @@ def migrate_db():
             status VARCHAR(100) DEFAULT 'Find Carrier',
             total_rate NUMERIC DEFAULT 0.0
         );
+        ALTER TABLE loads ADD COLUMN IF NOT EXISTS customer_via VARCHAR(255) DEFAULT '';
+        ALTER TABLE loads ALTER COLUMN customer_via DROP NOT NULL;
 
         CREATE TABLE IF NOT EXISTS customers (
             id SERIAL PRIMARY KEY,
@@ -147,12 +148,13 @@ async def preflight_handler(request: Request, rest_of_path: str):
 class LoadCreate(BaseModel):
     do_number: str
     customer_name: str
-    container_number: str
+    customer_via: Optional[str] = ""
+    container_number: Optional[str] = ""
     container_size: str = "40HC"
     assigned_to: str = "Aleem"
     cargo_type: str = "IMPORT"
-    pickup_terminal: str = ""
-    delivery_consignee: str = ""
+    pickup_terminal: Optional[str] = ""
+    delivery_consignee: Optional[str] = ""
     status: str = "Find Carrier"
     total_rate: float = 0.0
 
@@ -212,14 +214,22 @@ def create_load(load: LoadCreate):
     conn = get_db()
     cursor = conn.cursor()
     query = """
-        INSERT INTO loads (do_number, customer_name, container_number, container_size, assigned_to, cargo_type, pickup_terminal, delivery_consignee, status, total_rate)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        INSERT INTO loads (do_number, customer_name, customer_via, container_number, container_size, assigned_to, cargo_type, pickup_terminal, delivery_consignee, status, total_rate)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         RETURNING *;
     """
     cursor.execute(query, (
-        load.do_number, load.customer_name, load.container_number, load.container_size,
-        load.assigned_to, load.cargo_type, load.pickup_terminal, load.delivery_consignee,
-        load.status, load.total_rate
+        load.do_number,
+        load.customer_name,
+        load.customer_via or "",
+        load.container_number or "",
+        load.container_size,
+        load.assigned_to,
+        load.cargo_type,
+        load.pickup_terminal or "",
+        load.delivery_consignee or "",
+        load.status,
+        load.total_rate
     ))
     new_load = cursor.fetchone()
     conn.commit()
