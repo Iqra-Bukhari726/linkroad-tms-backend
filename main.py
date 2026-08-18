@@ -1,9 +1,11 @@
 import os
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 from fastapi import FastAPI, HTTPException, Security, status, Depends, Request, Response
+from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from fastapi.security.api_key import APIKeyHeader
 from fastapi.middleware.cors import CORSMiddleware
+import jwt
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel
@@ -19,8 +21,15 @@ app.add_middleware(
     expose_headers=["*"],
 )
 
+# --- SECURITY CONFIGURATION ---
 API_KEY = os.getenv("API_SECRET_KEY", "linkroad-secure-key-2026")
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "linkroad-super-secret-jwt-key-2026-secure")
+JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
+ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "1440"))
+
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
 
 def verify_api_key(api_key: str = Security(api_key_header)):
     if api_key != API_KEY:
@@ -29,6 +38,36 @@ def verify_api_key(api_key: str = Security(api_key_header)):
             detail="Invalid or missing API Key"
         )
     return api_key
+
+def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
+    to_encode = data.copy()
+    expire = datetime.now(timezone.utc) + (expires_delta or timedelta(minutes=15))
+    to_encode.update({"exp": expire})
+    return jwt.encode(to_encode, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
+
+def get_current_user(
+    token: Optional[str] = Depends(oauth2_scheme),
+    api_key: Optional[str] = Security(api_key_header)
+):
+    # Allow authentication via API Key header
+    if api_key and api_key == API_KEY:
+        return "api_user"
+
+    # Allow authentication via JWT Bearer token
+    if token:
+        try:
+            payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
+            username: str = payload.get("sub")
+            if username:
+                return username
+        except jwt.PyJWTError:
+            pass
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 def get_db():
     return psycopg2.connect(os.getenv("DATABASE_URL"), cursor_factory=RealDictCursor)
@@ -136,15 +175,29 @@ class CarrierCreate(BaseModel):
     insurance_expiry: date
     status: str = "Active"
 
-# --- ROOT ---
+# --- ROOT & AUTH ROUTES ---
 
 @app.get("/")
 def read_root():
     return {"status": "Linkroad TMS Backend is running successfully!"}
 
+@app.post("/api/auth/login")
+def login(form_data: OAuth2PasswordRequestForm = Depends()):
+    if form_data.username != "adminx" or form_data.password != "admin123":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Incorrect username or password"
+        )
+    
+    access_token = create_access_token(
+        data={"sub": form_data.username},
+        expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    )
+    return {"access_token": access_token, "token_type": "bearer"}
+
 # --- LOAD ROUTES ---
 
-@app.get("/api/loads", dependencies=[Depends(verify_api_key)])
+@app.get("/api/loads", dependencies=[Depends(get_current_user)])
 def get_loads():
     conn = get_db()
     cursor = conn.cursor()
@@ -154,7 +207,7 @@ def get_loads():
     conn.close()
     return loads
 
-@app.post("/api/loads", dependencies=[Depends(verify_api_key)])
+@app.post("/api/loads", dependencies=[Depends(get_current_user)])
 def create_load(load: LoadCreate):
     conn = get_db()
     cursor = conn.cursor()
@@ -176,7 +229,7 @@ def create_load(load: LoadCreate):
 
 # --- CUSTOMER ROUTES ---
 
-@app.get("/api/customers", dependencies=[Depends(verify_api_key)])
+@app.get("/api/customers", dependencies=[Depends(get_current_user)])
 def get_customers():
     conn = get_db()
     cursor = conn.cursor()
@@ -186,7 +239,7 @@ def get_customers():
     conn.close()
     return customers
 
-@app.post("/api/customers", dependencies=[Depends(verify_api_key)])
+@app.post("/api/customers", dependencies=[Depends(get_current_user)])
 def create_customer(c: CustomerCreate):
     conn = get_db()
     cursor = conn.cursor()
@@ -202,7 +255,7 @@ def create_customer(c: CustomerCreate):
     conn.close()
     return new_customer
 
-@app.delete("/api/customers/{customer_id}", dependencies=[Depends(verify_api_key)])
+@app.delete("/api/customers/{customer_id}", dependencies=[Depends(get_current_user)])
 def delete_customer(customer_id: int):
     conn = get_db()
     cursor = conn.cursor()
@@ -214,7 +267,7 @@ def delete_customer(customer_id: int):
 
 # --- CARRIER ROUTES ---
 
-@app.get("/api/carriers", dependencies=[Depends(verify_api_key)])
+@app.get("/api/carriers", dependencies=[Depends(get_current_user)])
 def get_carriers():
     conn = get_db()
     cursor = conn.cursor()
@@ -224,7 +277,7 @@ def get_carriers():
     conn.close()
     return carriers
 
-@app.post("/api/carriers", dependencies=[Depends(verify_api_key)])
+@app.post("/api/carriers", dependencies=[Depends(get_current_user)])
 def create_carrier(c: CarrierCreate):
     conn = get_db()
     cursor = conn.cursor()
@@ -240,7 +293,7 @@ def create_carrier(c: CarrierCreate):
     conn.close()
     return new_carrier
 
-@app.delete("/api/carriers/{carrier_id}", dependencies=[Depends(verify_api_key)])
+@app.delete("/api/carriers/{carrier_id}", dependencies=[Depends(get_current_user)])
 def delete_carrier(carrier_id: int):
     conn = get_db()
     cursor = conn.cursor()
